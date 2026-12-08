@@ -146,6 +146,8 @@ Rehearse the upgrade on a copy with the candidate pinned interpreter and Brigade
 
 For rollback after a schema change, use the old interpreter and Brigade ref with a compatible pre-upgrade snapshot. An older Hub may refuse a newer `user_version`. Use `fleet restore` into a clean protected directory with no database or sidecars. Compare the snapshot file's SHA-256 with its manifest. Pass the surviving recovery ledgers via repeated `--ledger` flags so message sequences and policy, roster and claim recovery floors advance safely. The target must be isolated from a running Hub. Arrange the ledger files before the first backup and preserve them outside the databases. See [Restore from a copy](fleet-hub-dogfood.md#restore-from-a-copy) for recovery-ledger handling and client reconciliation.
 
+Before running the restore, create a fresh, empty directory for the destination database under the protected Hub root. Restore stops if the parent directory is missing. As in the setup for `Live State`, the root's SYSTEM and Administrators grants apply to child directories and files. The LocalService read grant on the root applies only to the root. Grant LocalService access to the restored state as described below.
+
 ```powershell
 & $previousPython -I -m brigade fleet restore --copy $snapshotDb --db $cleanDb `
     --ledger $backupLedger --ledger $hostLedger --json
