@@ -433,6 +433,8 @@ When an item carries no provenance, `synthesize_legacy_provenance()` returns a n
 
 ## Troubleshooting
 
+If `work import ingest` reports invalid UTF-8, it exits with status 2 and leaves the inbox unchanged, even when the first line is valid. Save the whole file as UTF-8, validate it, and retry the import.
+
 To check an import file before ingesting it, run `brigade work import validate <file> --json` against a temporary file.
 
 Write two synthetic records where the second line uses an invalid `kind` (`"unknown"`):

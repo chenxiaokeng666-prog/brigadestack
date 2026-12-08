@@ -6035,3 +6035,32 @@ def test_import_dismiss_returns_bounded_error_on_inbox_lock_timeout(tmp_path, mo
     assert "error:" in captured.err
     assert "import inbox lock stayed busy" in captured.err
     assert "Traceback" not in captured.err
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_work_import_ingest_rejects_invalid_utf8_before_appending(tmp_path, capsys, json_output):
+    import_file = tmp_path / "invalid-utf8.jsonl"
+    import_file.write_bytes(b'{"text":"Keep this record","kind":"task"}\n')
+    argv = ["work", "import", "ingest", str(import_file), "--target", str(tmp_path)]
+    assert cli.main(argv) == 0
+    capsys.readouterr()
+    inbox = work_cmd.helpers._imports_path(tmp_path)
+    original = inbox.read_bytes()
+
+    import_file.write_bytes(b'{"text":"Do not append","kind":"task"}\n\xff\n')
+    if json_output:
+        argv.append("--json")
+    assert cli.main(argv) == 2
+    captured = capsys.readouterr()
+    if json_output:
+        assert captured.err == ""
+        payload = json.loads(captured.out)
+        assert payload["valid"] is False
+        assert payload["created"] == 0
+        assert len(payload["errors"]) == 1
+        assert "invalid UTF-8" in payload["errors"][0]
+    else:
+        assert captured.out == ""
+        assert "invalid UTF-8" in captured.err
+        assert "Traceback" not in captured.err
+    assert inbox.read_bytes() == original
