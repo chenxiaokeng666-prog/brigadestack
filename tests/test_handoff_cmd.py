@@ -737,15 +737,23 @@ def test_handoff_runs_show_rejects_empty_run_id(tmp_path, capsys):
     }
     (runs_root / "run-one.json").write_text(json.dumps(receipt))
 
-    for json_output in (True, False):
-        assert handoff_cmd.run_show(target=tmp_path, run_id="", json_output=json_output) == 2
+    args = ["handoff", "run-show"]
+    target_args = ["--target", str(tmp_path)]
+    for flags in ([], ["--json"]):
+        assert cli.main([*args, "", *target_args, *flags]) == 2
         captured = capsys.readouterr()
         assert captured.out == ""
         assert "must not be empty" in captured.err
 
-    assert handoff_cmd.run_show(target=tmp_path, run_id="run-one", json_output=True) == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["run"]["run_id"] == "run-one"
+    for selector in ("run-one", "run-o"):
+        assert cli.main([*args, selector, *target_args, "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["run"]["run_id"] == "run-one"
+
+    (runs_root / "run-two.json").write_text(json.dumps({**receipt, "run_id": "run-two"}))
+    assert cli.main([*args, "run-", *target_args, "--json"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "ambiguous" in captured.err
 
 
 def test_handoff_receipt_plan_and_record_external_ingest(tmp_path, capsys):
