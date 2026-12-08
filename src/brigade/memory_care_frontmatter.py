@@ -128,7 +128,8 @@ def write_fields(lines: list[str], closing: int | None, fields: dict[str, str], 
     """Lines with ``fields`` written, or None when the write would be ambiguous.
 
     A field whose key already has a line gets that line replaced in place, so an
-    empty or malformed value never leaves a duplicate. A field with no line is
+    empty or malformed value never leaves a duplicate. Filling a comment-only
+    freshness line moves its comment above the date. A field with no line is
     inserted before the closing fence, followed by ``eol`` when the card's lines end in a CR
     that ``split("\\n")`` left on them. Every other line stays as it was. None
     means the card has no closing fence line, already holds duplicate keys, the line to replace is nested,
@@ -138,6 +139,7 @@ def write_fields(lines: list[str], closing: int | None, fields: dict[str, str], 
     if closing is None or has_duplicate_keys(lines[1:closing]):
         return None
     out = list(lines)
+    freshness_note: tuple[int, str] | None = None
     appended: list[str] = []
     for field, value in fields.items():
         keys = FIELD_KEYS.get(field, (field,))
@@ -154,9 +156,17 @@ def write_fields(lines: list[str], closing: int | None, fields: dict[str, str], 
         following = lines[index + 1] if index + 1 < closing else ""
         if following[:1] in (" ", "\t") or following.startswith("- "):
             return None
-        end = "\r" if lines[index].endswith("\r") else ""
-        out[index] = f"{lines[index].split(':', 1)[0]}: {value}{end}"
-    return out[:closing] + appended + out[closing:]
+        key, _, raw = lines[index].partition(":")
+        suffix = "\r" if raw.endswith("\r") else ""
+        if field == "fresh_until" and "#" in raw:
+            # Only empty (possibly quoted) values reach here. Keep the note on
+            # its own line so readers of plain ISO dates can parse the value.
+            freshness_note = (index, raw[raw.index("#") :])
+        out[index] = f"{key}: {value}{suffix}"
+    out[closing:closing] = appended
+    if freshness_note is not None:
+        out.insert(*freshness_note)
+    return out
 
 
 def fields_still_needed(meta: dict[str, Any], rel: str, candidate: dict[str, Any], text: str) -> dict[str, str]:

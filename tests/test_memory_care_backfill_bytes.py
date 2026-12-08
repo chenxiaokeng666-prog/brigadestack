@@ -63,6 +63,27 @@ def test_an_lf_card_comes_back_lf_with_only_added_lines(tmp_path, capsys):
     assert len(ADDED.findall(after)) == 3
 
 
+def test_backfill_keeps_the_comment_on_a_comment_only_freshness_key(tmp_path, capsys):
+    before = b"---\n" + HEAD + b"last_reviewed: 2026-11-01\nfresh_until: # todo  \nfingerprint: abc\n---\nUseful fact."
+    path = write_card(tmp_path, before)
+    assert backfill(tmp_path, capsys, apply=True)["written_count"] == 1
+    assert path.read_bytes() == before.replace(b"fresh_until: # todo  ", b"# todo  \nfresh_until: 2027-01-30", 1)
+
+
+@pytest.mark.parametrize("empty", [b"", b'"" ', b"'' "])
+def test_inventory_reads_a_backfilled_expiry_with_a_note(tmp_path, capsys, empty):
+    from brigade import cli
+
+    before = b"---\n" + HEAD + b"last_reviewed: 2000-01-01\nexpires:" + empty + b"# note\nfingerprint: abc\n---\nFact."
+    path = write_card(tmp_path, before)
+    assert backfill(tmp_path, capsys, apply=True)["written_count"] == 1
+    assert cli.main(["memory", "inventory", "--target", str(tmp_path), "--json"]) == 0
+    items = json.loads(capsys.readouterr().out)["items"]
+    item = next(item for item in items if item["canonical_path"] == "memory/cards/case.md")
+    assert item["freshness"] == "stale"
+    assert b"# note\nexpires: 2000-03-31\n" in path.read_bytes()
+
+
 # A card that is not valid UTF-8 is refused. It is never rewritten with replacement characters.
 def test_a_card_that_is_not_valid_utf8_is_refused_and_left_alone(tmp_path, capsys):
     path = write_card(tmp_path, b"---\n" + HEAD + b"---\nUseful \xff fact.\n")
