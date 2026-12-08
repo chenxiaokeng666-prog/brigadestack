@@ -18,9 +18,9 @@ import re
 import shlex
 import subprocess
 import tomllib
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
-from .. import component_bins, engine_paths, proc
+from .. import bounded_read, component_bins, engine_paths, proc
 
 DEFAULT_AFFECTED_DEPTH = 3
 # Soft cap on how many single-file candidate commands we surface.
@@ -183,6 +183,15 @@ def _ranking_from_affected_report(target: Path, report: dict[str, Any], *, depth
     if len(candidates) > CANDIDATE_FILE_CAP:
         candidates = candidates[:CANDIDATE_FILE_CAP]
 
+    if candidates and candidate_prefix is None:
+        # Keep Go commands on individual candidates. A combined suggestion would
+        # also become a default planned command.
+        go_commands = _go_package_commands(target, (item["test_path"] for item in candidates))
+        for candidate in candidates:
+            path = candidate["test_path"]
+            if path in go_commands:
+                candidate["command"] = go_commands[path]
+
     suggested_command = None
     if candidates and combined_prefix:
         # Prefer a single combined command covering the highest-confidence tests.
@@ -218,6 +227,62 @@ def _quote_test_path(path: str) -> str:
         # Windows verify parsing removes one outer quote pair without POSIX escapes.
         return f'"{path}"'
     return quoted
+
+
+# Filename constraints recognized by Go's go/build package (knownOS and knownArch).
+_GO_PLATFORM_SUFFIXES = frozenset(
+    "aix android darwin dragonfly freebsd hurd illumos ios js linux nacl netbsd openbsd plan9 solaris wasip1 windows zos "
+    "386 amd64 amd64p32 arm armbe arm64 arm64be loong64 mips mipsle mips64 mips64le mips64p32 mips64p32le "
+    "ppc ppc64 ppc64le riscv riscv64 s390 s390x sparc sparc64 wasm".split()
+)
+
+
+def _go_test_has_unconditional_header(file: Path) -> bool:
+    stem = file.name.partition(".")[0].removesuffix("_test")
+    if "_" in stem and stem.rsplit("_", 1)[1] in _GO_PLATFORM_SUFFIXES:
+        return False
+    # Conservatively decline any build marker, even in a comment or string. Go
+    # trims Unicode whitespace before "+build", so match the literal anywhere.
+    # Files over the inspection budget keep their original path suggestion.
+    source = bounded_read.read_regular_file(file, max_bytes=64 * 1024, no_follow=True, require_stable=True).data
+    return source is not None and re.search(rb"//go:build|\+build", source) is None
+
+
+def _go_package_commands(target: Path, candidates: Iterable[str]) -> dict[str, str]:
+    """Return package selectors only for test paths in the target's root module."""
+    commands: dict[str, str] = {}
+    try:
+        module = target / "go.mod"
+        if not module.is_file() or module.is_symlink():
+            return {}
+        for directory in (target, *target.parents):
+            workspace = directory / "go.work"
+            if workspace.exists() or workspace.is_symlink():
+                return {}
+        for path in candidates:
+            parts = path.split("/")
+            if not path.endswith("_test.go") or any(
+                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", part) or part.endswith(".") or "..." in part
+                for part in parts
+            ):
+                return {}
+            if {"vendor", "testdata"}.intersection(parts[:-1]):
+                return {}
+            file = target.joinpath(*parts)
+            if file.resolve(strict=True) != file or not file.is_file() or not _go_test_has_unconditional_header(file):
+                return {}
+            for directory in file.relative_to(target).parents:
+                if directory == Path("."):
+                    break
+                nested_module = target / directory / "go.mod"
+                if nested_module.exists() or nested_module.is_symlink():
+                    return {}
+            package = f"./{'/'.join(parts[:-1])}" if len(parts) > 1 else "."
+            commands[path] = f"go test {_quote_test_path(package)}"
+    except (OSError, RuntimeError):
+        # A stale index or unreadable path cannot establish module membership.
+        return {}
+    return commands
 
 
 def _verification_command_prefix(target: Path) -> str | None:
